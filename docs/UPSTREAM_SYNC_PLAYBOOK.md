@@ -293,3 +293,37 @@ These are not technical steps, but they keep this playbook viable:
 4. **Customer branches sync from main.** After each `main` sync,
    `lh-main` / `wisemodel-main` / etc. merge `main` into themselves
    (their owner does this; they handle customer-specific conflicts).
+
+---
+
+## Lessons from the 2026-12 sync (337 commits, no release tags in range)
+
+- **Upstream stopped tagging release candidates after rc.40** (nearest tag drifted to
+  `relaykit/v0.2.x`). The tag-batch strategy degrades to a single big merge; the
+  conflict surface stays manageable if the playbook patterns are applied, but there
+  are no more natural checkpoints — budget one session.
+- **New upstream Go modules carry upstream's channel-type numbers.** `pluginkit`
+  (new since rc.40) duplicates host constants in `pluginkit/host.go`; the
+  renumber commit predates the module, so `TestPluginkitConstantsMatchHost`
+  caught the drift at test time. Every sync: grep new modules for channel-type
+  literals and renumber (60→63 NewAPI, 61→64 TaskPlugin).
+- **Upstream added an access-token governance invariant** (`router/access_token_scope_test.go`):
+  every registered `/api` route must declare a rule in
+  `middleware/access_token_routes.go` or be exempted in the test. Fork-era routes
+  (PayPal/Alipay/WxPay, external PlatformAuth API, admin platforms, public
+  OpenRouter list) all need entries: wallet scope rules for payment creation,
+  session rules for platform_sk-bearing admin routes, test-exempt entries for
+  callbacks/public/own-credential-class routes.
+- **`git merge-tree --write-tree` underreports conflicts** vs a real merge
+  (rename detection differences). Don't trust a clean dry run — budget for
+  conflicts anyway.
+- **Upstream ships its own test drift.** Two `channel-configuration.test.tsx`
+  cases (quick options switch count / passthrough modal copy) fail on a PURE
+  upstream worktree — verify against upstream before "fixing" them locally.
+- **Fork contract changes must be re-applied to upstream's new tests**: revoked
+  tokens return 403 `api_key_revoked` (fork) vs 401 (upstream) — upstream added
+  websocket tests asserting 401; update expectations, don't revert the behavior.
+- Pre-renumber literals still surface in upstream test fixtures (`type: 58` =
+  AdvancedCustom upstream = OspreyAI here). Sweep `type: 58/59/60/62/63` in web
+  tests after every sync; fork's own fixtures use fork numbers (61 AdvCustom,
+  62 Sub2API, 63 NewAPI) and are correct as-is.
