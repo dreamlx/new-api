@@ -83,7 +83,7 @@ func TestRequestAmountStillUsesEpayMinimumByDefault(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, code)
 	require.Contains(t, body, `"message":"error"`)
-	require.Contains(t, body, "充值数量不能小于 100")
+	require.Contains(t, body, "Top-up amount cannot be less than 100")
 }
 
 func TestGetTopUpInfoDoesNotExposePayPalWithoutWebhookSecret(t *testing.T) {
