@@ -21,11 +21,12 @@ type ChannelSettings struct {
 	ResponsesWebSocketEnabled bool   `json:"responses_websocket_enabled,omitempty"`
 	SystemPrompt              string `json:"system_prompt,omitempty"`
 	SystemPromptOverride      bool   `json:"system_prompt_override,omitempty"`
-	// TaskExtendPluginKeys lists the task plugins a New API channel (type 60)
-	// is extended with. The upstream gateway may host many plugins, so the
-	// channel serves every listed plugin's models while the request still pins
-	// the executing plugin. TaskPluginKey remains the single type-61 binding
-	// and stays valid on a New API channel as well.
+	// TaskExtendPluginKeys lists the task plugins a New API channel (type 63;
+	// upstream 60) is extended with. The upstream gateway may host many
+	// plugins, so the channel serves every listed plugin's models while the
+	// request still pins the executing plugin. TaskPluginKey remains the
+	// single type-64 binding (upstream 61) and stays valid on a New API
+	// channel as well.
 	TaskExtendPluginKeys []string `json:"task_extend_plugin_keys,omitempty"`
 	// HTTPProtocol controls outbound HTTP version negotiation for this channel.
 	// Accepted values: "", "auto" (default), "http1".

@@ -1809,9 +1809,11 @@ func logTaskPluginChannelDecision(c *gin.Context, channel *model.Channel, modelN
 	identityMode := "legacy_channel_type"
 	switch channel.Type {
 	case constant.ChannelTypeTaskPlugin:
-		identityMode = "type59_setting"
+		// Fork renumbering: TaskPlugin=64 (upstream 61/59 eras); older logs may
+		// carry the previous tags.
+		identityMode = "type64_setting"
 	case constant.ChannelTypeNewAPI:
-		identityMode = "type60_setting"
+		identityMode = "type63_setting" // fork renumber: NewAPI=63 (upstream 60)
 	}
 	logger.LogDebug(
 		c,

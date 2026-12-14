@@ -114,6 +114,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 			return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		}
 
+		rewritten := false
 		if request.Model != "" && request.Model != textReq.Model {
 			jsonMap := make(map[string]interface{})
 			if err := common.Unmarshal(jsonData, &jsonMap); err != nil {
@@ -123,9 +124,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 			if jsonData, err = common.Marshal(jsonMap); err != nil {
 				return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 			}
-			if storage, err = common.CreateBodyStorage(jsonData); err != nil {
-				return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
-			}
+			rewritten = true
 		}
 
 		if len(info.ParamOverride) > 0 {
@@ -133,9 +132,19 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 			if err != nil {
 				return newAPIErrorFromParamOverride(err)
 			}
-			if storage, err = common.CreateBodyStorage(jsonData); err != nil {
+			rewritten = true
+		}
+
+		if rewritten {
+			// Single replacement storage for all rewrites; the original stays
+			// owned by the request body-storage cleanup. The replacement is
+			// ours to release (NewOutboundJSONBody ownership contract).
+			replaced, err := common.CreateBodyStorage(jsonData)
+			if err != nil {
 				return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 			}
+			defer func() { _ = replaced.Close() }()
+			storage = replaced
 		}
 
 		if common.DebugEnabled {

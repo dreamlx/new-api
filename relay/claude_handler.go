@@ -103,6 +103,7 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 			return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		}
 
+		rewritten := false
 		if request.Model != "" && request.Model != claudeReq.Model {
 			jsonMap := make(map[string]interface{})
 			if err := common.Unmarshal(jsonData, &jsonMap); err != nil {
@@ -112,18 +113,26 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 			if jsonData, err = common.Marshal(jsonMap); err != nil {
 				return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 			}
-			if storage, err = common.CreateBodyStorage(jsonData); err != nil {
-				return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
-			}
+			rewritten = true
 		}
 
 		if len(info.ParamOverride) > 0 {
 			if jsonData, err = relaycommon.ApplyParamOverrideWithRelayInfo(jsonData, info); err != nil {
 				return newAPIErrorFromParamOverride(err)
 			}
-			if storage, err = common.CreateBodyStorage(jsonData); err != nil {
+			rewritten = true
+		}
+
+		if rewritten {
+			// Single replacement storage for all rewrites; the original stays
+			// owned by the request body-storage cleanup. The replacement is
+			// ours to release (NewOutboundJSONBody ownership contract).
+			replaced, err := common.CreateBodyStorage(jsonData)
+			if err != nil {
 				return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 			}
+			defer func() { _ = replaced.Close() }()
+			storage = replaced
 		}
 
 		requestBody = common.NewReplayableBodyReader(storage)
