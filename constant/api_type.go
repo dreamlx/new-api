@@ -65,5 +65,9 @@ const (
 	APITypeAdvancedCustom // 61
 	APITypeSub2API        // 62
 	APITypeNewAPI         // 63
+	// APITypeProviderPlugin serves a task plugin channel (type 64 in our
+	// renumbering, upstream 61) whose plugin has relay routes;
+	// ChannelType2APIType never returns it.
+	APITypeProviderPlugin // 64
 	APITypeDummy          // this one is only for count, do not add any channel after this
 )

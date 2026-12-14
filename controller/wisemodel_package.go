@@ -125,7 +125,7 @@ func CreateOrder(c *gin.Context) {
 		} else {
 			content += ", 免费资源包"
 		}
-		model.RecordLog(user.Id, model.LogTypeTopup, content)
+		model.RecordLog(user.Id, model.LogTypeTopup, common.NewMessage("{{content}}", map[string]any{"content": content}))
 	}
 
 	c.JSON(200, gin.H{"message": "创建成功", "success": true})
