@@ -19,7 +19,6 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/controller"
-	"github.com/QuantumNous/new-api/extension/wisemodel"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
@@ -160,10 +159,6 @@ func main() {
 			common.FatalLog(common.LogText("failed to parse CHANNEL_UPDATE_FREQUENCY: %s", err.Error()))
 		}
 	}
-
-	// WiseModel extension: starts the expired package quota reclaim cron
-	// and runs wisemodel_packages BIGINT migration. See extension/wisemodel/init.go.
-	wisemodel.Init()
 
 	// Alipay / WeChat Pay expiry sweep cron.
 	// Gated on IsMasterNode so multi-replica deployments only run the
@@ -368,12 +363,6 @@ func InitResources() error {
 	ratio_setting.InitRatioSettings()
 
 	service.InitHttpClient()
-
-	// Register WiseModel extension models for AutoMigrate. Must be called
-	// before model.InitDB() so migrateDB picks up &WisemodelPackage{}.
-	// (Token counting no longer needs an init call: upstream moved it into
-	// the self-contained tokenkit module.)
-	wisemodel.RegisterModels()
 
 	// Initialize SQL Database
 	err = model.InitDB()

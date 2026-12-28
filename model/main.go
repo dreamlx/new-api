@@ -373,6 +373,12 @@ func migrateDB() error {
 		common.SysError(common.LogText("failed to migrate options primary key: %s", err.Error()))
 	}
 
+	// Pre-add users.external_user_id on legacy SQLite schemas before
+	// AutoMigrate sees the gap (see ensureExternalUserIdColumnSQLite).
+	if err := ensureExternalUserIdColumnSQLite(DB); err != nil {
+		return err
+	}
+
 	autoMigrateTargets := []interface{}{
 		&Channel{},
 		&Token{},
@@ -547,6 +553,26 @@ func normalizeEmptyExternalUserIds() error {
 		return nil
 	}
 	return DB.Model(&User{}).Where("external_user_id = ?", "").Update("external_user_id", nil).Error
+}
+
+// ensureExternalUserIdColumnSQLite pre-adds users.external_user_id as a
+// plain column on legacy SQLite schemas. GORM's AutoMigrate diff for the
+// tagged uniqueIndex emits `ALTER TABLE ... ADD ... UNIQUE` when the column
+// is missing, and SQLite rejects ADD COLUMN carrying UNIQUE outright, so any
+// pre-feature database failed to boot at all. With the column pre-added,
+// GORM only creates its unique index, which is legal.
+func ensureExternalUserIdColumnSQLite(db *gorm.DB) error {
+	if db == nil || !common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		return nil
+	}
+	if !db.Migrator().HasTable(&User{}) || db.Migrator().HasColumn(&User{}, "external_user_id") {
+		return nil
+	}
+	if err := db.Exec(`ALTER TABLE users ADD COLUMN external_user_id varchar(100)`).Error; err != nil {
+		return fmt.Errorf("pre-add users.external_user_id: %w", err)
+	}
+	common.SysLog("pre-added users.external_user_id (legacy SQLite schema)")
+	return nil
 }
 
 type sqliteColumnDef struct {
