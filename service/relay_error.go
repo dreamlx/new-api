@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -15,11 +17,18 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func isClientCanceled(c *gin.Context) bool {
+	return c != nil && c.Request != nil && errors.Is(c.Request.Context().Err(), context.Canceled)
+}
+
 // DecideRelayRetry is the single retry decision for relay attempts. The reason
 // is recorded in the request policy decision events of the log details.
 func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) PolicyDecision {
 	if err == nil {
 		return PolicyDecision{Action: "stop", Reason: "request_completed", Source: "system"}
+	}
+	if isClientCanceled(c) {
+		return PolicyDecision{Action: "stop", Reason: "client_canceled", Source: "system"}
 	}
 	if ShouldSkipRetryAfterChannelAffinityFailure(c) {
 		source := RequestPolicy(c).SessionModeSource
@@ -62,6 +71,10 @@ func ShouldRetryRelayError(c *gin.Context, openaiErr *types.NewAPIError, retryTi
 
 func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) {
 	if err == nil {
+		return
+	}
+	if isClientCanceled(c) && (errors.Is(err.Err, context.Canceled) || err.StatusCode == 499) {
+		logger.LogInfo(c, common.LogText("channel request canceled by client (channel #%d, status code: %d)", channelError.ChannelId, err.StatusCode))
 		return
 	}
 	upstreamURLs := common.UpstreamAddresses(c)

@@ -2,11 +2,20 @@ package channel
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,6 +32,191 @@ func TestNewTaskAPIRequestInheritsClientCancellation(t *testing.T) {
 	cancel()
 
 	require.ErrorIs(t, upstream.Context().Err(), context.Canceled)
+}
+
+type stubURLAdaptor struct {
+	Adaptor
+	targetURL string
+}
+
+func (a stubURLAdaptor) GetRequestURL(_ *relaycommon.RelayInfo) (string, error) {
+	return a.targetURL, nil
+}
+
+func (a stubURLAdaptor) SetupRequestHeader(_ *gin.Context, _ *http.Header, _ *relaycommon.RelayInfo) error {
+	return nil
+}
+
+func TestDoApiRequestInheritsClientCancellation(t *testing.T) {
+	entered := make(chan struct{})
+	upstreamCanceled := make(chan struct{})
+	testDone := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		close(entered)
+		select {
+		case <-r.Context().Done():
+			close(upstreamCanceled)
+		case <-testDone:
+		}
+	}))
+	defer server.Close()
+	defer close(testDone)
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	reqCtx, cancel := context.WithCancel(context.Background())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`)).WithContext(reqCtx)
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}}
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := DoApiRequest(stubURLAdaptor{targetURL: server.URL}, c, info, strings.NewReader(`{}`))
+		errCh <- err
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream did not receive request")
+	}
+	cancel()
+
+	select {
+	case <-upstreamCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream context was not canceled after client disconnect")
+	}
+
+	err := <-errCh
+	require.ErrorIs(t, err, context.Canceled)
+	var apiErr *types.NewAPIError
+	require.True(t, errors.As(err, &apiErr))
+	assert.True(t, types.IsSkipRetryError(apiErr))
+	assert.Equal(t, 499, apiErr.StatusCode)
+}
+
+func TestDoFormRequestInheritsClientCancellation(t *testing.T) {
+	entered := make(chan struct{})
+	upstreamCanceled := make(chan struct{})
+	testDone := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		close(entered)
+		select {
+		case <-r.Context().Done():
+			close(upstreamCanceled)
+		case <-testDone:
+		}
+	}))
+	defer server.Close()
+	defer close(testDone)
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	reqCtx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest(http.MethodPost, "/v1/audio/transcriptions", strings.NewReader("field=value")).WithContext(reqCtx)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	c.Request = req
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}}
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := DoFormRequest(stubURLAdaptor{targetURL: server.URL}, c, info, strings.NewReader("field=value"))
+		errCh <- err
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream did not receive form request")
+	}
+	cancel()
+
+	select {
+	case <-upstreamCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream context was not canceled after client disconnect on form request")
+	}
+
+	err := <-errCh
+	require.ErrorIs(t, err, context.Canceled)
+	var apiErr *types.NewAPIError
+	require.True(t, errors.As(err, &apiErr))
+	assert.True(t, types.IsSkipRetryError(apiErr))
+	assert.Equal(t, 499, apiErr.StatusCode)
+}
+
+func TestDoApiRequestMidStreamDisconnectCancelsUpstream(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+
+	const totalChunks = 80
+	var emitted atomic.Int32
+	upstreamCanceled := make(chan struct{})
+	var closeOnce atomic.Bool
+	markCanceled := func() {
+		if closeOnce.CompareAndSwap(false, true) {
+			close(upstreamCanceled)
+		}
+	}
+	testDone := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		for i := 1; i <= totalChunks; i++ {
+			select {
+			case <-r.Context().Done():
+				markCanceled()
+				return
+			case <-testDone:
+				return
+			default:
+			}
+			_, err := fmt.Fprintf(w, "data: {\"chunk\":%d}\n\n", i)
+			if err != nil {
+				markCanceled()
+				return
+			}
+			emitted.Add(1)
+			flusher.Flush()
+			select {
+			case <-r.Context().Done():
+				markCanceled()
+				return
+			case <-testDone:
+				return
+			case <-time.After(15 * time.Millisecond):
+			}
+		}
+	}))
+	defer server.Close()
+	defer close(testDone)
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	reqCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`)).WithContext(reqCtx)
+	info := &relaycommon.RelayInfo{IsStream: true, DisablePing: true, ChannelMeta: &relaycommon.ChannelMeta{}}
+
+	resp, err := DoApiRequest(stubURLAdaptor{targetURL: server.URL}, c, info, strings.NewReader(`{}`))
+	require.NoError(t, err)
+
+	var seen atomic.Int32
+	helper.StreamScannerHandler(c, resp, info, func(_ string, _ *helper.StreamResult) {
+		if seen.Add(1) == 2 {
+			cancel()
+		}
+	})
+
+	select {
+	case <-upstreamCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream stream was not canceled after client disconnect")
+	}
+
+	assert.Equal(t, relaycommon.StreamEndReasonClientGone, info.StreamStatus.EndReason)
+	assert.Less(t, int(emitted.Load()), 25, "upstream kept generating too many chunks after disconnect")
 }
 
 func TestProcessHeaderOverride_ChannelTestSkipsPassthroughRules(t *testing.T) {
